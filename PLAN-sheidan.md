@@ -114,7 +114,7 @@
  - [x] [TASK-014-notes-host-example](./docs/PLAN-sheidan-TASK-014-notes-host-example.md)
  - [x] [TASK-015-refactor-host-example](./docs/PLAN-sheidan-TASK-015-refactor-host-example.md)
  - [x] [TASK-016-docs-readme](./docs/PLAN-sheidan-TASK-016-docs-readme.md)
- - [ ] [TASK-017-e2e-verification](./docs/PLAN-sheidan-TASK-017-e2e-verification.md)
+ - [x] [TASK-017-e2e-verification](./docs/PLAN-sheidan-TASK-017-e2e-verification.md)
 
 ## Answers
 
