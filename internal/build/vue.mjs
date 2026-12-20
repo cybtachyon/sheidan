@@ -23,8 +23,12 @@ import * as esbuild from 'esbuild';
 import { parse, compileScript, compileTemplate, compileStyle } from '@vue/compiler-sfc';
 import { transformSource } from './transform.mjs';
 
+// viewIdHashLen is the number of hex digits of the content hash
+// used for the scoped-CSS id (data-v-<hash>).
+const viewIdHashLen = 8;
+
 function viewIdFor(fileName, source) {
-  const digest = createHash('sha256').update(`${fileName}\0${source}`).digest('hex').slice(0, 8);
+  const digest = createHash('sha256').update(`${fileName}\0${source}`).digest('hex').slice(0, viewIdHashLen);
   return `data-v-${digest}`;
 }
 

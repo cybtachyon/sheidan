@@ -46,6 +46,58 @@ const ComponentNote = "Note"
 // PluginID is the notes plugin's manifest id.
 const PluginID = "notes"
 
+// noteRegion is the EntityID region the notes plugin writes under,
+// mirroring NOTE_REGION in plugin/src/components/Note.ts. The Go
+// handlers and the TS component must agree on it, because the
+// handlers predict the EntityID the server bundle will derive.
+const noteRegion = "local"
+
+// Names of the plugin's three onDemand systems and two SSR views,
+// as declared in the manifest and the src/ui directory. The
+// handlers and the build steps share these constants so a rename
+// touches one place in Go (the TS files follow the manifest).
+const (
+	systemCreate = "CreateNote"
+	systemUpdate = "UpdateNote"
+	systemDelete = "DeleteNote"
+
+	viewNoteList   = "NoteList"
+	viewNoteDetail = "NoteDetail"
+)
+
+// ECS payload field names for the Note component: the three @sync
+// fields plus the @server storageKey. Handlers, the noteHost
+// bridge, and script hydration all project through these.
+const (
+	fieldTitle      = "title"
+	fieldBody       = "body"
+	fieldUpdatedAt  = "updatedAt"
+	fieldStorageKey = "storageKey"
+)
+
+// poolSize and poolTimeout size every Sobek pool this app opens
+// (one per system, one per view) and bound every system call.
+const (
+	poolSize    = 2
+	poolTimeout = 2 * time.Second
+)
+
+// publishDirtyConsumer names the durable consumer the example's
+// publish-only DirtyStream binds. It must not be the host
+// flusher's default consumer: two handles on one durable consumer
+// share it, so a second binder could steal fetched messages from
+// the flusher. The publish side never Fetches, but binding its
+// own consumer keeps the flusher the sole consumer of the stream.
+const publishDirtyConsumer = "notes-publisher"
+
+// distURL returns the served URL path for a built bundle under
+// /dist/notes/, e.g. distURL("NoteList/client.js").
+func distURL(rel string) string { return "/dist/" + PluginID + "/" + rel }
+
+// clientScriptURL returns the served URL of one view's or system's
+// client bundle, as embedded in SSR documents.
+func clientScriptURL(name string) string { return distURL(name + "/client.js") }
+
 // Options configures New.
 type Options struct {
 	// PluginDir is the plugin directory containing
@@ -125,48 +177,12 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		assets:   make(map[string][]byte),
 	}
 
-	// Bundle every declared system. Each build also yields the
-	// descriptor the ECS store and SSR projection are driven by;
-	// all systems describe the same Note component.
-	for _, system := range manifest.Systems {
-		out := filepath.Join(distDir, PluginID, system.Name)
-		d, err := build.Build(ctx, build.Options{
-			Entry:  filepath.Join(opts.PluginDir, filepath.FromSlash(system.Entry)),
-			Plugin: PluginID,
-			Out:    out,
-			Node:   opts.Node,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("notes: build system %s: %w", system.Name, err)
-		}
-		if a.desc == nil {
-			a.desc = d
-		}
-		server, err := os.ReadFile(filepath.Join(out, "server.js"))
-		if err != nil {
-			return nil, fmt.Errorf("notes: read system %s server bundle: %w", system.Name, err)
-		}
-		script, err := adaptServerBundle(server)
-		if err != nil {
-			return nil, fmt.Errorf("notes: adapt system %s server bundle: %w", system.Name, err)
-		}
-		client, err := os.ReadFile(filepath.Join(out, "client.js"))
-		if err != nil {
-			return nil, fmt.Errorf("notes: read system %s client bundle: %w", system.Name, err)
-		}
-		a.assets["/dist/"+PluginID+"/"+system.Name+"/client.js"] = client
-		pool, err := a.newSystemPool(system.Name, script)
-		if err != nil {
-			return nil, fmt.Errorf("notes: system %s pool: %w", system.Name, err)
-		}
-		a.pools[system.Name] = pool
+	if err := a.buildSystems(ctx, opts, distDir, manifest.Systems); err != nil {
+		return nil, err
 	}
-	for _, name := range []string{"CreateNote", "UpdateNote", "DeleteNote"} {
-		if _, ok := a.pools[name]; !ok {
-			return nil, fmt.Errorf("notes: plugin declares no %s system", name)
-		}
+	if err := a.buildViews(ctx, opts, distDir); err != nil {
+		return nil, err
 	}
-
 	if a.desc == nil {
 		return nil, errors.New("notes: plugin declares no systems")
 	}
@@ -177,13 +193,63 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 	if err := a.store.Register(noteDesc); err != nil {
 		return nil, fmt.Errorf("notes: register %s descriptor: %w", ComponentNote, err)
 	}
+	return a, nil
+}
 
-	// Build both Vue views and one SSR engine per view. A single
-	// SobekEngine loads one bundle, so the dispatch in renderView
-	// picks the engine by view name.
+// buildSystems bundles every declared system, adapting each server
+// bundle for Sobek and opening its execution pool. Each build also
+// yields the descriptor the ECS store and SSR projection are driven
+// by; all systems describe the same Note component, so the first
+// build's descriptor is the one kept.
+func (a *App) buildSystems(ctx context.Context, opts Options, distDir string, systems []plugin.System) error {
+	for _, system := range systems {
+		out := filepath.Join(distDir, PluginID, system.Name)
+		d, err := build.Build(ctx, build.Options{
+			Entry:  filepath.Join(opts.PluginDir, filepath.FromSlash(system.Entry)),
+			Plugin: PluginID,
+			Out:    out,
+			Node:   opts.Node,
+		})
+		if err != nil {
+			return fmt.Errorf("notes: build system %s: %w", system.Name, err)
+		}
+		if a.desc == nil {
+			a.desc = d
+		}
+		server, err := os.ReadFile(filepath.Join(out, "server.js"))
+		if err != nil {
+			return fmt.Errorf("notes: read system %s server bundle: %w", system.Name, err)
+		}
+		script, err := adaptServerBundle(server)
+		if err != nil {
+			return fmt.Errorf("notes: adapt system %s server bundle: %w", system.Name, err)
+		}
+		client, err := os.ReadFile(filepath.Join(out, "client.js"))
+		if err != nil {
+			return fmt.Errorf("notes: read system %s client bundle: %w", system.Name, err)
+		}
+		a.assets[clientScriptURL(system.Name)] = client
+		pool, err := a.newSystemPool(system.Name, script)
+		if err != nil {
+			return fmt.Errorf("notes: system %s pool: %w", system.Name, err)
+		}
+		a.pools[system.Name] = pool
+	}
+	for _, name := range []string{systemCreate, systemUpdate, systemDelete} {
+		if _, ok := a.pools[name]; !ok {
+			return fmt.Errorf("notes: plugin declares no %s system", name)
+		}
+	}
+	return nil
+}
+
+// buildViews bundles both Vue views and opens one SSR engine per
+// view. A single SobekEngine loads one bundle, so the dispatch in
+// renderView picks the engine by view name.
+func (a *App) buildViews(ctx context.Context, opts Options, distDir string) error {
 	for _, view := range []struct{ file, name string }{
-		{"NoteList.vue", "NoteList"},
-		{"NoteDetail.vue", "NoteDetail"},
+		{"NoteList.vue", viewNoteList},
+		{"NoteDetail.vue", viewNoteDetail},
 	} {
 		out := filepath.Join(distDir, PluginID, view.name)
 		if _, err := build.BuildVueSSR(ctx, build.VueSSROptions{
@@ -193,27 +259,27 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 			Out:    out,
 			Node:   opts.Node,
 		}); err != nil {
-			return nil, fmt.Errorf("notes: build view %s: %w", view.name, err)
+			return fmt.Errorf("notes: build view %s: %w", view.name, err)
 		}
 		server, err := os.ReadFile(filepath.Join(out, "server.js"))
 		if err != nil {
-			return nil, fmt.Errorf("notes: read view %s server bundle: %w", view.name, err)
+			return fmt.Errorf("notes: read view %s server bundle: %w", view.name, err)
 		}
 		engine, err := render.NewSobekEngine(render.SobekOptions{
 			Bundle:   server,
-			PoolSize: 2,
+			PoolSize: poolSize,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("notes: view %s engine: %w", view.name, err)
+			return fmt.Errorf("notes: view %s engine: %w", view.name, err)
 		}
 		a.engines[view.name] = engine
 		client, err := os.ReadFile(filepath.Join(out, "client.js"))
 		if err != nil {
-			return nil, fmt.Errorf("notes: read view %s client bundle: %w", view.name, err)
+			return fmt.Errorf("notes: read view %s client bundle: %w", view.name, err)
 		}
-		a.assets["/dist/"+PluginID+"/"+view.name+"/client.js"] = client
+		a.assets[clientScriptURL(view.name)] = client
 	}
-	return a, nil
+	return nil
 }
 
 // Serve builds the sheidan host around the app, rehydrates the ECS
@@ -229,10 +295,13 @@ func (a *App) Serve(ctx context.Context) error {
 		return fmt.Errorf("notes: build host: %w", err)
 	}
 	if err := a.bind(host); err != nil {
+		a.closePublishStream()
 		_ = host.Stop(context.Background())
 		return err
 	}
-	return host.Run(ctx)
+	err = host.Run(ctx)
+	a.closePublishStream()
+	return err
 }
 
 // Host returns the sheidan host Serve built, or nil before Serve.
@@ -242,10 +311,24 @@ func (a *App) Host() *sheidan.Host {
 	return a.host
 }
 
+// closePublishStream closes the publish-only DirtyStream bound in
+// bind, if any. The host closes its own (fetching) stream when it
+// stops; this one belongs to the app.
+func (a *App) closePublishStream() {
+	a.mu.Lock()
+	stream := a.stream
+	a.stream = nil
+	a.mu.Unlock()
+	if stream != nil {
+		_ = stream.Close()
+	}
+}
+
 // bind rehydrates the ECS store from the repository and creates the
 // DirtyStream the noteHost bridge publishes dirty records to. The
 // host's own flusher (started by Host.Run via Start) consumes the
-// stream; this side only publishes.
+// stream; this side only publishes, under publishDirtyConsumer so
+// it never shares the flusher's durable consumer.
 func (a *App) bind(host *sheidan.Host) error {
 	a.mu.Lock()
 	a.host = host
@@ -263,7 +346,7 @@ func (a *App) bind(host *sheidan.Host) error {
 			return fmt.Errorf("notes: rehydrate %s %s: %w", ComponentNote, inst.Entity, err)
 		}
 	}
-	stream, err := bus.NewDirtyStream(host.Bus(), bus.DirtyStreamConfig{})
+	stream, err := bus.NewDirtyStream(host.Bus(), bus.DirtyStreamConfig{Consumer: publishDirtyConsumer})
 	if err != nil {
 		return fmt.Errorf("notes: open dirty stream: %w", err)
 	}
@@ -295,8 +378,8 @@ func (a *App) routes() []sheidan.Route {
 // bundle, so a checkout never sees another invocation's state.
 func (a *App) newSystemPool(name, script string) (*sdk.Pool, error) {
 	return sdk.NewPool(sdk.Options{
-		Size:    2,
-		Timeout: 2 * time.Second,
+		Size:    poolSize,
+		Timeout: poolTimeout,
 		Setup: func(vm *sobek.Runtime, host sdk.HostAPI) error {
 			if _, err := vm.RunString(`globalThis.console = { log(){}, warn(){}, error(){}, info(){}, debug(){} };`); err != nil {
 				return fmt.Errorf("notes: install console stub: %w", err)
@@ -414,9 +497,9 @@ func adaptServerBundle(src []byte) (string, error) {
 func noteJSONFromInstance(inst ecs.Instance) ginNote {
 	return ginNote{
 		ID:        inst.Entity,
-		Title:     stringField(inst.Payload, "title"),
-		Body:      stringField(inst.Payload, "body"),
-		UpdatedAt: stringField(inst.Payload, "updatedAt"),
+		Title:     stringField(inst.Payload, fieldTitle),
+		Body:      stringField(inst.Payload, fieldBody),
+		UpdatedAt: stringField(inst.Payload, fieldUpdatedAt),
 	}
 }
 

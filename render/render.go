@@ -145,41 +145,37 @@ type Engine interface {
 // the rendered HTML. Values are deep-copied through JSON, which
 // also rejects non-JSON-marshalable values before rendering.
 func ProjectState(state InitialState, desc *build.Descriptor, component string) (map[string]map[string]any, error) {
+	// With a descriptor and component, only @sync fields survive;
+	// without either, state passes through unchanged. Both paths
+	// validate the EntityID and deep-copy the fields identically.
+	var syncFields map[string]struct{}
+	if desc != nil && strings.TrimSpace(component) != "" {
+		comp, ok := desc.Component(component)
+		if !ok {
+			return nil, fmt.Errorf("render: descriptor has no component %q", component)
+		}
+		syncFields = make(map[string]struct{}, len(comp.Fields))
+		for _, f := range comp.Fields {
+			if f.Visibility == "sync" {
+				syncFields[f.Name] = struct{}{}
+			}
+		}
+	}
 	projected := make(map[string]map[string]any, len(state))
-	if desc == nil || strings.TrimSpace(component) == "" {
-		for id, fields := range state {
-			if !id.Valid() {
-				return nil, fmt.Errorf("render: invalid EntityID %q", string(id))
-			}
-			copied, err := deepCopyFields(id, fields)
-			if err != nil {
-				return nil, err
-			}
-			projected[string(id)] = copied
-		}
-		return projected, nil
-	}
-	comp, ok := desc.Component(component)
-	if !ok {
-		return nil, fmt.Errorf("render: descriptor has no component %q", component)
-	}
-	syncFields := make(map[string]struct{}, len(comp.Fields))
-	for _, f := range comp.Fields {
-		if f.Visibility == "sync" {
-			syncFields[f.Name] = struct{}{}
-		}
-	}
 	for id, fields := range state {
 		if !id.Valid() {
 			return nil, fmt.Errorf("render: invalid EntityID %q", string(id))
 		}
-		filtered := make(map[string]any, len(syncFields))
-		for name, value := range fields {
-			if _, keep := syncFields[name]; keep {
-				filtered[name] = value
+		if syncFields != nil {
+			filtered := make(map[string]any, len(syncFields))
+			for name, value := range fields {
+				if _, keep := syncFields[name]; keep {
+					filtered[name] = value
+				}
 			}
+			fields = filtered
 		}
-		copied, err := deepCopyFields(id, filtered)
+		copied, err := deepCopyFields(id, fields)
 		if err != nil {
 			return nil, err
 		}
@@ -220,12 +216,10 @@ func MarshalPayload(state map[string]map[string]any) (raw []byte, escaped string
 	}
 	raw = bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	escaped = string(raw)
-	// Encoder already escapes <, >, &; these replacements are
-	// defense in depth and cover the line separators JSON does
-	// not escape in some encoders.
-	escaped = strings.ReplaceAll(escaped, "<", `\u003c`)
-	escaped = strings.ReplaceAll(escaped, ">", `\u003e`)
-	escaped = strings.ReplaceAll(escaped, "&", `\u0026`)
+	// The encoder above already escapes <, >, and & as \uXXXX
+	// sequences (SetEscapeHTML), so only the JS line separators —
+	// which Go's JSON encoder leaves literal — need a manual pass
+	// to keep the payload safe inside a <script> element.
 	escaped = strings.ReplaceAll(escaped, "\u2028", `\u2028`)
 	escaped = strings.ReplaceAll(escaped, "\u2029", `\u2029`)
 	return raw, escaped, nil

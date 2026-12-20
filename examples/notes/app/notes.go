@@ -53,7 +53,14 @@ func parseNoteID(raw string) (entity.EntityID, error) {
 	if !slugPattern.MatchString(raw) {
 		return "", fmt.Errorf("malformed note id %q", raw)
 	}
-	return entity.NewForPlugin(PluginID, "local", raw)
+	return noteID(raw)
+}
+
+// noteID builds the EntityID for a note slug under the plugin's
+// region — the same derivation the server bundle performs via
+// makeEntityIdForPlugin, so handlers can predict it.
+func noteID(slug string) (entity.EntityID, error) {
+	return entity.NewForPlugin(PluginID, noteRegion, slug)
 }
 
 // wantsHTML reports whether the request's Accept header names
@@ -74,7 +81,7 @@ func writeError(c *gin.Context, status int, err error) {
 func (a *App) listNotes(c *gin.Context) {
 	instances := a.store.ListByType(ComponentNote)
 	if wantsHTML(c) {
-		if err := a.renderView(c, "NoteList", a.stateFor(instances)); err != nil {
+		if err := a.renderView(c, viewNoteList, a.stateFor(instances)); err != nil {
 			writeError(c, http.StatusInternalServerError, err)
 			return
 		}
@@ -105,7 +112,7 @@ func (a *App) createNote(c *gin.Context) {
 	// tell a re-create from an edit. The slug is derived with the
 	// same accel.Slug the server bundle uses, so this pre-check
 	// predicts the EntityID the bundle will derive.
-	id, err := entity.NewForPlugin(PluginID, "local", accel.Slug(input.Title))
+	id, err := noteID(accel.Slug(input.Title))
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, err)
 		return
@@ -114,7 +121,7 @@ func (a *App) createNote(c *gin.Context) {
 		writeError(c, http.StatusConflict, fmt.Errorf("a note with title %q already exists", input.Title))
 		return
 	}
-	if _, err := a.callSystem(c.Request.Context(), "CreateNote", createScript(input.Title, input.Body)); err != nil {
+	if _, err := a.callSystem(c.Request.Context(), systemCreate, createScript(input.Title, input.Body)); err != nil {
 		writeError(c, http.StatusInternalServerError, err)
 		return
 	}
@@ -138,7 +145,7 @@ func (a *App) showNote(c *gin.Context) {
 		return
 	}
 	if wantsHTML(c) {
-		if err := a.renderView(c, "NoteDetail", a.stateFor([]ecs.Instance{inst})); err != nil {
+		if err := a.renderView(c, viewNoteDetail, a.stateFor([]ecs.Instance{inst})); err != nil {
 			writeError(c, http.StatusInternalServerError, err)
 			return
 		}
@@ -165,14 +172,14 @@ func (a *App) updateNote(c *gin.Context) {
 	}
 	// Absent fields keep their stored values (draft behaviour);
 	// the system then re-persists the merged note.
-	title, body := stringField(inst.Payload, "title"), stringField(inst.Payload, "body")
+	title, body := stringField(inst.Payload, fieldTitle), stringField(inst.Payload, fieldBody)
 	if input.Title != nil {
 		title = *input.Title
 	}
 	if input.Body != nil {
 		body = *input.Body
 	}
-	if _, err := a.callSystem(c.Request.Context(), "UpdateNote", updateScript(inst, title, body)); err != nil {
+	if _, err := a.callSystem(c.Request.Context(), systemUpdate, updateScript(inst, title, body)); err != nil {
 		writeError(c, http.StatusInternalServerError, err)
 		return
 	}
@@ -195,7 +202,7 @@ func (a *App) deleteNote(c *gin.Context) {
 		a.writeStoreError(c, err)
 		return
 	}
-	if _, err := a.callSystem(c.Request.Context(), "DeleteNote", deleteScript(inst)); err != nil {
+	if _, err := a.callSystem(c.Request.Context(), systemDelete, deleteScript(inst)); err != nil {
 		writeError(c, http.StatusInternalServerError, err)
 		return
 	}
@@ -216,7 +223,7 @@ func (a *App) writeStoreError(c *gin.Context, err error) {
 // its /dist/notes/... URL. The map lookup is the traversal guard:
 // anything not built is a 404.
 func (a *App) serveAsset(c *gin.Context) {
-	body, ok := a.assets["/dist/notes/"+strings.TrimPrefix(c.Param("path"), "/")]
+	body, ok := a.assets[distURL(strings.TrimPrefix(c.Param("path"), "/"))]
 	if !ok {
 		writeError(c, http.StatusNotFound, fmt.Errorf("no bundle at %s", c.Request.URL.Path))
 		return
@@ -255,7 +262,7 @@ func (a *App) renderView(c *gin.Context, name string, state render.InitialState)
 		Scope:         "main",
 		Component:     ComponentNote,
 		MountSelector: "#app",
-		ClientScript:  "/dist/" + PluginID + "/" + name + "/client.js",
+		ClientScript:  clientScriptURL(name),
 	}
 	result, err := engine.Render(c.Request.Context(), render.Request{
 		View:       view,
@@ -278,8 +285,8 @@ func (a *App) notePersist(entityID, storageKey string, fields map[string]any) er
 	if err != nil {
 		return fmt.Errorf("notes: noteHost.persist: %w", err)
 	}
-	payload := map[string]any{"storageKey": storageKey}
-	for _, name := range []string{"title", "body", "updatedAt"} {
+	payload := map[string]any{fieldStorageKey: storageKey}
+	for _, name := range []string{fieldTitle, fieldBody, fieldUpdatedAt} {
 		value, ok := fields[name].(string)
 		if !ok {
 			return fmt.Errorf("notes: noteHost.persist: field %q is not a string", name)
@@ -347,15 +354,28 @@ func jsString(v string) string {
 	return string(data)
 }
 
-func createScript(title, body string) string {
+// resultScript wraps a system call so its promise settlement is
+// captured synchronously by callSystem: success runs onSuccess
+// (which writes globalThis.__sheidanResult), rejection records the
+// error on globalThis.__sheidanError. Sobek drains the promise job
+// queue when RunString returns, so the globals are settled by the
+// time callSystem reads them.
+func resultScript(call, onSuccess string) string {
 	return fmt.Sprintf(`
 		globalThis.__sheidanResult = undefined;
 		globalThis.__sheidanError = undefined;
-		CreateNote(new Note(), %s, %s).then(
-			(r) => { globalThis.__sheidanResult = JSON.stringify({entityId: r.entityId, title: r.title, body: r.body, updatedAt: r.updatedAt, storageKey: r.storageKey}); },
+		%s.then(
+			%s,
 			(e) => { globalThis.__sheidanError = String((e && e.stack) || e); }
 		);
-	`, jsString(title), jsString(body))
+	`, call, onSuccess)
+}
+
+// noteResultHandler serializes a resolved Note into __sheidanResult.
+const noteResultHandler = `(r) => { globalThis.__sheidanResult = JSON.stringify({entityId: r.entityId, title: r.title, body: r.body, updatedAt: r.updatedAt, storageKey: r.storageKey}); }`
+
+func createScript(title, body string) string {
+	return resultScript(fmt.Sprintf("CreateNote(new Note(), %s, %s)", jsString(title), jsString(body)), noteResultHandler)
 }
 
 // hydrateScript builds a Note instance from a stored instance, with
@@ -369,27 +389,17 @@ func hydrateScript(inst ecs.Instance) string {
 		__note.updatedAt = %s;
 		__note.storageKey = %s;
 		__note.setEntityId(%s);
-	`, jsString(stringField(inst.Payload, "title")), jsString(stringField(inst.Payload, "body")),
-		jsString(stringField(inst.Payload, "updatedAt")), jsString(stringField(inst.Payload, "storageKey")),
+	`, jsString(stringField(inst.Payload, fieldTitle)), jsString(stringField(inst.Payload, fieldBody)),
+		jsString(stringField(inst.Payload, fieldUpdatedAt)), jsString(stringField(inst.Payload, fieldStorageKey)),
 		jsString(string(inst.Entity)))
 }
 
 func updateScript(inst ecs.Instance, title, body string) string {
-	return hydrateScript(inst) + fmt.Sprintf(`
-		UpdateNote(__note, %s, %s).then(
-			(r) => { globalThis.__sheidanResult = JSON.stringify({entityId: r.entityId, title: r.title, body: r.body, updatedAt: r.updatedAt, storageKey: r.storageKey}); },
-			(e) => { globalThis.__sheidanError = String((e && e.stack) || e); }
-		);
-	`, jsString(title), jsString(body))
+	return hydrateScript(inst) + resultScript(fmt.Sprintf("UpdateNote(__note, %s, %s)", jsString(title), jsString(body)), noteResultHandler)
 }
 
 func deleteScript(inst ecs.Instance) string {
-	return hydrateScript(inst) + `
-		DeleteNote(__note).then(
-			() => { globalThis.__sheidanResult = "{}"; },
-			(e) => { globalThis.__sheidanError = String((e && e.stack) || e); }
-		);
-	`
+	return hydrateScript(inst) + resultScript("DeleteNote(__note)", `() => { globalThis.__sheidanResult = "{}"; }`)
 }
 
 // callSystem runs one system bundle's exported function on a fresh
@@ -404,7 +414,7 @@ func (a *App) callSystem(ctx context.Context, name, script string) (*systemResul
 	}
 	vm := pool.Acquire()
 	defer func() { _ = pool.Release(vm) }()
-	if err := runWithInterrupt(ctx, vm, script, 2*time.Second); err != nil {
+	if err := runWithInterrupt(ctx, vm, script, poolTimeout); err != nil {
 		return nil, fmt.Errorf("notes: %s: %w", name, err)
 	}
 	if v := vm.Get("__sheidanError"); v != nil && !sobek.IsUndefined(v) && !sobek.IsNull(v) {

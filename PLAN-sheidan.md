@@ -112,7 +112,7 @@
 
  - [x] [TASK-013-notes-plugin](./docs/PLAN-sheidan-TASK-013-notes-plugin.md)
  - [x] [TASK-014-notes-host-example](./docs/PLAN-sheidan-TASK-014-notes-host-example.md)
- - [ ] [TASK-015-refactor-host-example](./docs/PLAN-sheidan-TASK-015-refactor-host-example.md)
+ - [x] [TASK-015-refactor-host-example](./docs/PLAN-sheidan-TASK-015-refactor-host-example.md)
  - [ ] [TASK-016-docs-readme](./docs/PLAN-sheidan-TASK-016-docs-readme.md)
  - [ ] [TASK-017-e2e-verification](./docs/PLAN-sheidan-TASK-017-e2e-verification.md)
 

@@ -42,6 +42,10 @@ import (
 	"gorm.io/gorm"
 )
 
+// shutdownTimeout bounds the graceful HTTP shutdown in Run after
+// the serving context is cancelled.
+const shutdownTimeout = 5 * time.Second
+
 // SSRView binds one GET path to a render.HandlerConfig.
 type SSRView struct {
 	// Path is the GET route, e.g. "/notes".
@@ -173,13 +177,18 @@ func New(cfg *config.Config, opts Options) (*Host, error) {
 	}
 	h.bus = b
 	h.hostAPI = bus.NewHost(b, context.Background(), opts.Profiler)
+	// closeOwnedBus undoes the eager bus build on any later
+	// construction failure; an injected bus stays the caller's.
+	closeOwnedBus := func() {
+		if h.ownsBus {
+			_ = b.Close()
+		}
+	}
 
 	// Build the engine before opening the db so a bad view or
 	// route fails without leaving an open database behind.
 	if err := h.buildEngine(opts); err != nil {
-		if h.ownsBus {
-			_ = b.Close()
-		}
+		closeOwnedBus()
 		return nil, err
 	}
 
@@ -191,9 +200,7 @@ func New(cfg *config.Config, opts Options) (*Host, error) {
 			db.WithMigrate(true),
 		)
 		if err != nil {
-			if h.ownsBus {
-				_ = b.Close()
-			}
+			closeOwnedBus()
 			return nil, fmt.Errorf("sheidan: open db: %w", err)
 		}
 		h.ownsDB = true
@@ -339,7 +346,7 @@ func (h *Host) Run(ctx context.Context) error {
 		}
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 		_ = h.Stop(ctx)
