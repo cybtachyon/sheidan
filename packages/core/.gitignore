@@ -1,0 +1,5 @@
+dist-test/
+# The root .gitignore carries a Vue-template `test/` ignore; this
+# package's tests live under test/ and must be tracked.
+!test/
+!test/*.ts

@@ -1,0 +1,15 @@
+{
+  "name": "sheidan",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Sheidan framework workspace. Go host at the repo root; TypeScript packages under packages/.",
+  "packageManager": "pnpm@12.15.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:core": "pnpm --filter @sheidan/core build",
+    "test:core": "pnpm --filter @sheidan/core test",
+    "typecheck:core": "pnpm --filter @sheidan/core typecheck"
+  }
+}
