@@ -201,3 +201,89 @@ func Register(vm *sobek.Runtime, host sdk.HostAPI) {
 	})
 }
 ```
+
+---
+
+## Implementation status (TASK-016 addendum)
+
+The text above is the original design spec, kept as written. This
+addendum records what shipped, where the implementation deviates, and
+what is deferred. The working reference implementation is the notes
+example under `examples/notes/`; `docs/plugins.md` documents the
+plugin contract as built.
+
+### Shipped as specified
+
+- **Unified JS runtime / pooled Sobek**: Vue 3 SSR
+  (`@vue/server-renderer`) and ECS systems run in pooled
+  `sobek.Runtime` instances (`sdk` package, `render` package), with
+  Go accelerators bound via `vm.Set()`.
+- **AST splitting**: `internal/build` (TypeScript compiler API +
+  esbuild, driven from Node — never the Go esbuild API) splits
+  `@sync` / `@server` / `@client` and `synced:` / `server:` /
+  `client:` blocks into client and server bundles plus
+  `descriptor.json`.
+- **EntityID-keyed projection**: canonical `urn:dc:<region>:...` ids
+  (`entity` package); Vue views project `@sync` state from Pinia
+  stores keyed by EntityID (`packages/core`).
+- **Deployment topology**: `mode: monolith` boots an embedded
+  `nats-server` (`DontListen`) with JetStream; `mode: distributed`
+  connects to an external NATS/JetStream cluster with
+  `gateway` / `ecs_worker` / `persister` role toggles in
+  `sheidan.yaml`. Config loads via `config`, with `SHEIDAN_*` env
+  overrides.
+- **Stream-driven ticks**: `onDemand`, `onStream`, and `throttled`
+  scheduling is implemented in the `ticks` package and validated
+  from plugin manifests.
+- **Interest-based sync**: Pinia subscribes/unsubscribes to
+  `pinia.sync.<plugin>.<scope>.>` via the `interest` package and
+  `packages/core`'s `InterestManager`.
+- **Persistence**: GORM metadata plus ECS
+  `(entity_id, component_type, JSON payload, schema_version)` rows
+  (`db` package); dirty records flush from a JetStream pull consumer
+  in single transactions with `clause.OnConflict` upserts.
+- **Plugin registry codegen**: `sheidan build` generates
+  `internal/plugins/registry_gen.go` from `sheidan.plugin.yaml`
+  manifests, importing each plugin's `<goModule>/pkg/accel`.
+- **CLI**: `sheidan new` / `build` / `run` (`cmd/sheidan`), with
+  stable exit codes (0 success, 1 error, 2 usage).
+- **Profiling**: the Sobek profiler wraps `sobek.Callable`
+  invocations (`sdk`); hot paths become Go accelerators (the notes
+  example's `NoteSlug` is the shipped instance).
+
+### Deviations and simplifications
+
+- **Vue views**: only `<script setup>` SFCs with plain CSS are
+  supported; templates are compiled with `compiler-dom` (not
+  `ssr: true`) so one render function serves SSR and hydration.
+- **Vue views are not built by `sheidan build`**: it bundles manifest
+  TS system entries only. Views are built with
+  `internal/build.BuildVueSSR` / `vue-ssr.mjs` (the notes host builds
+  them at startup).
+- **Manifest `goModule` must be a real Go import path**, not a URL as
+  in the examples above; URLs are rejected by manifest validation.
+- **`sheidan build` resolves `internal/build` via `runtime.Caller`**
+  from the source path embedded when the CLI was built, so a CLI
+  built from a source checkout is the supported path.
+- **Distributed mode is unproven against a live cluster**: it has
+  been tested only against a locally-started NATS server.
+- **The notes example's duplicate-create check is check-then-act**:
+  two concurrent creates with the same title can both pass the
+  existence check before either persists.
+- **First boot builds bundles** (about 3 seconds); subsequent boots
+  reuse `dist/`.
+- **DB tests need `CGO_ENABLED=1` and a C compiler** on `PATH`
+  (SQLite via `mattn/go-sqlite3` / the libsql driver).
+
+### Deferred / illustrative only
+
+- **Example plugins A (smartctl) and B (gitops-onboard)** above are
+  illustrative design examples. Neither is implemented; the shipped
+  example is the notes app (`examples/notes/`), which exercises
+  `onDemand` systems only — it has no `onStream` system because no
+  producer publishes note events.
+- **No published Go module version**: `go install` of a remote URL
+  does not work yet; build the CLI from a checkout
+  (`go build -o sheidan ./cmd/sheidan` or `go install ./cmd/sheidan`).
+- **DCDC** (`dcdc sheidan new`) remains an external front door, not
+  part of this repository.
