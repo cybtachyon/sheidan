@@ -28,6 +28,10 @@ const DefaultDirtyConsumer = "sheidan-persister"
 // un-ACKed before JetStream redelivers it.
 const DefaultDirtyAckWait = 30 * time.Second
 
+// dirtyMaxAckPending caps un-ACKed fetched messages on the durable
+// pull consumer, bounding how much a stalled persister can hold.
+const dirtyMaxAckPending = 256
+
 // DirtyStreamConfig configures the JetStream stream backing dirty
 // payloads. Zero values select defaults; see each field.
 type DirtyStreamConfig struct {
@@ -87,25 +91,19 @@ func (m *DirtyMessage) Data() []byte {
 
 // Ack marks the message as applied. It is only meaningful once, from
 // the goroutine that fetched the message.
-func (m *DirtyMessage) Ack() error {
-	if err := m.msg.Ack(); err != nil {
-		return fmt.Errorf("bus: ack dirty message %q: %w", m.subject, err)
-	}
-	return nil
-}
+func (m *DirtyMessage) Ack() error { return m.settle("ack", func() error { return m.msg.Ack() }) }
 
 // Nak marks the message for immediate redelivery.
-func (m *DirtyMessage) Nak() error {
-	if err := m.msg.Nak(); err != nil {
-		return fmt.Errorf("bus: nak dirty message %q: %w", m.subject, err)
-	}
-	return nil
-}
+func (m *DirtyMessage) Nak() error { return m.settle("nak", func() error { return m.msg.Nak() }) }
 
 // Term drops the message permanently without redelivery.
-func (m *DirtyMessage) Term() error {
-	if err := m.msg.Term(); err != nil {
-		return fmt.Errorf("bus: term dirty message %q: %w", m.subject, err)
+func (m *DirtyMessage) Term() error { return m.settle("term", func() error { return m.msg.Term() }) }
+
+// settle runs one JetStream acknowledgement operation, wrapping any
+// failure with the operation name and subject.
+func (m *DirtyMessage) settle(op string, fn func() error) error {
+	if err := fn(); err != nil {
+		return fmt.Errorf("bus: %s dirty message %q: %w", op, m.subject, err)
 	}
 	return nil
 }
@@ -178,7 +176,7 @@ func (b *NATSBus) DirtyStream(cfg DirtyStreamConfig) (DirtyStream, error) {
 	}
 	sub, err := js.PullSubscribe(cfg.Subject, cfg.Consumer,
 		nats.AckWait(nats.AckWait(cfg.AckWait)),
-		nats.MaxAckPending(256),
+		nats.MaxAckPending(dirtyMaxAckPending),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("bus: pull subscribe %q: %w", cfg.Subject, err)

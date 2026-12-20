@@ -55,30 +55,25 @@ func CheckLayout(dir string) (warnings []string, err error) {
 	}
 	var missing []string
 	for _, rel := range RequiredDirs {
-		path := filepath.Join(dir, filepath.FromSlash(rel))
-		info, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			missing = append(missing, rel)
-			continue
-		}
+		present, err := checkPluginDir(dir, rel)
 		if err != nil {
-			return nil, fmt.Errorf("plugin: %s: stat %s: %w", dir, rel, err)
+			return nil, err
 		}
-		if !info.IsDir() {
+		if present == dirMissing {
+			missing = append(missing, rel)
+		} else if present == dirNotDir {
 			return nil, fmt.Errorf("plugin: %s: required path %s is not a directory", dir, rel)
 		}
 	}
 	for _, rel := range OptionalDirs {
-		path := filepath.Join(dir, filepath.FromSlash(rel))
-		info, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			warnings = append(warnings, fmt.Sprintf("plugin: %s: optional directory %s not present", dir, rel))
-			continue
-		}
+		present, err := checkPluginDir(dir, rel)
 		if err != nil {
-			return warnings, fmt.Errorf("plugin: %s: stat %s: %w", dir, rel, err)
+			return warnings, err
 		}
-		if !info.IsDir() {
+		switch present {
+		case dirMissing:
+			warnings = append(warnings, fmt.Sprintf("plugin: %s: optional directory %s not present", dir, rel))
+		case dirNotDir:
 			return warnings, fmt.Errorf("plugin: %s: optional path %s is not a directory", dir, rel)
 		}
 	}
@@ -86,6 +81,31 @@ func CheckLayout(dir string) (warnings []string, err error) {
 		return warnings, fmt.Errorf("plugin: %s: missing required directories: %s", dir, strings.Join(missing, ", "))
 	}
 	return warnings, nil
+}
+
+// dirPresence is the outcome of probing one plugin directory.
+type dirPresence int
+
+const (
+	dirOK dirPresence = iota
+	dirMissing
+	dirNotDir
+)
+
+// checkPluginDir reports whether dir/rel exists as a directory.
+// A stat failure other than absence is an error.
+func checkPluginDir(dir, rel string) (dirPresence, error) {
+	info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel)))
+	if errors.Is(err, os.ErrNotExist) {
+		return dirMissing, nil
+	}
+	if err != nil {
+		return dirOK, fmt.Errorf("plugin: %s: stat %s: %w", dir, rel, err)
+	}
+	if !info.IsDir() {
+		return dirNotDir, nil
+	}
+	return dirOK, nil
 }
 
 // Scan loads every plugin under root. If root itself contains a

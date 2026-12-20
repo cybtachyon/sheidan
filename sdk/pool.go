@@ -217,19 +217,13 @@ func (p *Pool) Created() int64 { return p.created.Load() }
 func (p *Pool) Run(ctx context.Context, name, src string) (any, error) {
 	vm := p.Acquire()
 	defer func() { _ = p.Release(vm) }()
-	v, err := p.profiler.Wrap(name, func() (sobek.Value, error) {
-		return p.invokeWithTimeout(vm, ctx, name, func() (sobek.Value, error) {
-			prog, err := sobek.Compile(name, src, false)
-			if err != nil {
-				return nil, err
-			}
-			return vm.RunProgram(prog)
-		})
+	return p.invokeOn(vm, ctx, name, func() (sobek.Value, error) {
+		prog, err := sobek.Compile(name, src, false)
+		if err != nil {
+			return nil, err
+		}
+		return vm.RunProgram(prog)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return exportValue(v), nil
 }
 
 // Call invokes the global JS function name on a checked-out runtime
@@ -249,10 +243,18 @@ func (p *Pool) Call(ctx context.Context, name string, args ...any) (any, error) 
 	for i, a := range args {
 		vals[i] = vm.ToValue(a)
 	}
+	return p.invokeOn(vm, ctx, name, func() (sobek.Value, error) {
+		return fn(sobek.Undefined(), vals...)
+	})
+}
+
+// invokeOn runs fn on an already-acquired vm under the pool timeout
+// and profiler, exporting the result to a Go value so it stays valid
+// after the caller Releases the runtime. Callers own Acquire and
+// Release; this helper owns only timing, profiling, and export.
+func (p *Pool) invokeOn(vm *sobek.Runtime, ctx context.Context, name string, fn func() (sobek.Value, error)) (any, error) {
 	v, err := p.profiler.Wrap(name, func() (sobek.Value, error) {
-		return p.invokeWithTimeout(vm, ctx, name, func() (sobek.Value, error) {
-			return fn(sobek.Undefined(), vals...)
-		})
+		return p.invokeWithTimeout(vm, ctx, name, fn)
 	})
 	if err != nil {
 		return nil, err

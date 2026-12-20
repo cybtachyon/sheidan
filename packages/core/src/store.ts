@@ -71,30 +71,34 @@ function normalizeHydration(payload: HydrationPayload): Record<string, EntityRec
   if (isPlainObject(payload) && 'entities' in payload) {
     source = payload.entities;
   }
-  const next: Record<string, EntityRecord> = {};
+  // Flatten both accepted shapes into [entityId, fields] pairs, then
+  // validate and copy once.
+  const pairs: Array<[string, unknown]> = [];
   if (Array.isArray(source)) {
     for (const entry of source as HydrationEntry[]) {
       if (!isPlainObject(entry) || typeof entry.entityId !== 'string') {
         throw new Error('sheidan: hydration entries require an entityId string');
       }
-      const fields = entry.fields ?? entry.data;
-      if (!isPlainObject(fields)) {
-        throw new Error(`sheidan: hydration entry for ${entry.entityId} requires a fields object`);
-      }
-      next[parseEntityId(entry.entityId)] = deepClone(fields);
+      pairs.push([entry.entityId, entry.fields ?? entry.data]);
     }
-    return next;
+  } else if (isPlainObject(source)) {
+    pairs.push(...Object.entries(source));
+  } else {
+    throw new Error('sheidan: hydration payload must be a map, { entities }, or an array of entries');
   }
-  if (isPlainObject(source)) {
-    for (const [entityId, fields] of Object.entries(source)) {
-      if (!isPlainObject(fields)) {
-        throw new Error(`sheidan: hydration entry for ${entityId} requires a fields object`);
-      }
-      next[parseEntityId(entityId)] = deepClone(fields);
+  const next: Record<string, EntityRecord> = {};
+  for (const [entityId, fields] of pairs) {
+    if (!isPlainObject(fields)) {
+      throw new Error(`sheidan: hydration entry for ${entityId} requires a fields object`);
     }
-    return next;
+    next[parseEntityId(entityId)] = deepClone(fields);
   }
-  throw new Error('sheidan: hydration payload must be a map, { entities }, or an array of entries');
+  return next;
+}
+
+/** mergeRecord returns a deep-cloned copy of existing with fields merged over it. */
+function mergeRecord(existing: EntityRecord | undefined, fields: EntityRecord): EntityRecord {
+  return { ...(existing ?? {}), ...deepClone(fields) };
 }
 
 function resolveMutationId(mutationId: string | { id: string }): string {
@@ -174,9 +178,7 @@ export const useSheidanStore = defineStore('sheidan', {
         throw new Error('sheidan: applyDelta requires a delta with an entityId string');
       }
       parseEntityId(delta.entityId);
-      const fields = fieldsOfDelta(delta);
-      const existing = this.entities[delta.entityId] ?? {};
-      this.entities[delta.entityId] = { ...existing, ...deepClone(fields) };
+      this.entities[delta.entityId] = mergeRecord(this.entities[delta.entityId], fieldsOfDelta(delta));
       return true;
     },
 
@@ -222,8 +224,7 @@ export const useSheidanStore = defineStore('sheidan', {
       if (!isPlainObject(fields)) throw new Error(`sheidan: applyOptimistic for ${entityId} requires a fields object`);
       const pending = this.pending[entityId];
       if (!pending || pending.mutationId !== resolveMutationId(mutationId)) return false;
-      const existing = this.entities[entityId] ?? {};
-      this.entities[entityId] = { ...existing, ...deepClone(fields) };
+      this.entities[entityId] = mergeRecord(this.entities[entityId], fields);
       return true;
     },
 

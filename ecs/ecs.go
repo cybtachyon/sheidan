@@ -74,18 +74,25 @@ func (d Descriptor) Field(name string) (Field, bool) {
 // dirty. Unknown fields are not persistable.
 func (d Descriptor) Persistable(name string) bool {
 	f, ok := d.Field(name)
-	return ok && f.Persist && f.Visibility != VisibilityClient
+	return ok && isPersistableField(f)
 }
 
 // HasPersistableField reports whether any field of the descriptor
 // can mark the component dirty.
 func (d Descriptor) HasPersistableField() bool {
 	for _, f := range d.Fields {
-		if f.Persist && f.Visibility != VisibilityClient {
+		if isPersistableField(f) {
 			return true
 		}
 	}
 	return false
+}
+
+// isPersistableField reports whether a field's writes mark the
+// component dirty: persistable and not client-only, which never
+// reaches the host.
+func isPersistableField(f Field) bool {
+	return f.Persist && f.Visibility != VisibilityClient
 }
 
 // clone returns a copy of d with an independent Fields slice.

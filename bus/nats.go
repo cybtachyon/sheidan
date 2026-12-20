@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +15,10 @@ import (
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	nats "github.com/nats-io/nats.go"
 )
+
+// embeddedServerTimeout bounds both readiness and connection flush
+// for the in-process server in NewMonolith.
+const embeddedServerTimeout = 5 * time.Second
 
 // DefaultClientName is the name embedded and external connections
 // present to the server when Options.Name is unset.
@@ -78,10 +81,7 @@ func NewMonolith(opts Options) (*NATSBus, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := opts.Name
-	if name == "" {
-		name = DefaultClientName
-	}
+	name := clientName(opts)
 	srv := natsserver.New(&natsserver.Options{
 		ServerName: "sheidan",
 		Host:       "127.0.0.1",
@@ -93,7 +93,7 @@ func NewMonolith(opts Options) (*NATSBus, error) {
 		NoSigs:     true,
 	})
 	srv.Start()
-	if !srv.ReadyForConnections(5 * time.Second) {
+	if !srv.ReadyForConnections(embeddedServerTimeout) {
 		srv.Shutdown()
 		cleanupOwnedDir(owned, dataDir)
 		return nil, errors.New("bus: embedded nats-server did not become ready")
@@ -104,7 +104,7 @@ func NewMonolith(opts Options) (*NATSBus, error) {
 		cleanupOwnedDir(owned, dataDir)
 		return nil, fmt.Errorf("bus: connect to embedded nats-server: %w", err)
 	}
-	if err := nc.FlushTimeout(5 * time.Second); err != nil {
+	if err := nc.FlushTimeout(embeddedServerTimeout); err != nil {
 		nc.Close()
 		srv.Shutdown()
 		cleanupOwnedDir(owned, dataDir)
@@ -121,10 +121,7 @@ func NewExternal(url string, opts Options) (*NATSBus, error) {
 	if err := validateExternalURL(url); err != nil {
 		return nil, err
 	}
-	name := opts.Name
-	if name == "" {
-		name = DefaultClientName
-	}
+	name := clientName(opts)
 	reconnectWait := opts.ReconnectWait
 	if reconnectWait <= 0 {
 		reconnectWait = DefaultReconnectWait
@@ -323,17 +320,18 @@ func validateExternalURL(raw string) error {
 	if strings.TrimSpace(raw) == "" {
 		return errors.New("bus: external nats url must not be empty")
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return fmt.Errorf("bus: nats url %q is invalid: %w", raw, err)
-	}
-	if u.Scheme != "nats" && u.Scheme != "tls" {
-		return fmt.Errorf("bus: nats url %q scheme %q is not nats or tls", raw, u.Scheme)
-	}
-	if u.Host == "" {
-		return fmt.Errorf("bus: nats url %q has no host", raw)
+	if err := config.NATSURLProblem(raw); err != nil {
+		return fmt.Errorf("bus: nats url %q: %w", raw, err)
 	}
 	return nil
+}
+
+// clientName returns opts.Name, or DefaultClientName when unset.
+func clientName(opts Options) string {
+	if opts.Name == "" {
+		return DefaultClientName
+	}
+	return opts.Name
 }
 
 // subscription wraps a *nats.Subscription with an idempotent

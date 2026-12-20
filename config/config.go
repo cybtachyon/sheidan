@@ -10,17 +10,15 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/cybtachyon/sheidan/internal/strictyaml"
 )
 
 // Mode selects how the host reaches its bus.
@@ -119,19 +117,9 @@ func Load(path string) (*Config, error) {
 // are rejected so a misspelled key fails loudly instead of being
 // silently ignored.
 func Parse(data []byte) (*Config, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
 	var raw configFile
-	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("config: decode yaml: %w", err)
-	}
-	// A second document would be silently dropped by Decode; reject it.
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return nil, errors.New("config: multiple YAML documents are not supported")
-		}
-		return nil, fmt.Errorf("config: decode yaml: %w", err)
+	if err := strictyaml.Decode(data, &raw, "config"); err != nil {
+		return nil, err
 	}
 	cfg := raw.config()
 	if err := cfg.applyEnv(); err != nil {
@@ -182,15 +170,27 @@ func (c *Config) Validate() error {
 }
 
 func validateNATSURL(raw string) error {
+	if err := NATSURLProblem(raw); err != nil {
+		return fmt.Errorf("config: nats.url %q: %w", raw, err)
+	}
+	return nil
+}
+
+// NATSURLProblem reports why raw is not a usable external NATS URL
+// (unparseable, a scheme other than nats or tls, or no host), or nil
+// when it is. The error carries no package prefix so other packages
+// (bus) can surface the same grammar under their own prefix; the
+// scheme grammar lives here only.
+func NATSURLProblem(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("config: nats.url %q is invalid: %w", raw, err)
+		return fmt.Errorf("invalid: %w", err)
 	}
 	if u.Scheme != "nats" && u.Scheme != "tls" {
-		return fmt.Errorf("config: nats.url %q scheme %q is not nats or tls", raw, u.Scheme)
+		return fmt.Errorf("scheme %q is not nats or tls", u.Scheme)
 	}
 	if u.Host == "" {
-		return fmt.Errorf("config: nats.url %q has no host", raw)
+		return errors.New("has no host")
 	}
 	return nil
 }
@@ -199,12 +199,42 @@ func validateDSN(dsn string) error {
 	if dsn == "" {
 		return errors.New("config: db.dsn must not be empty")
 	}
-	for _, prefix := range []string{"file:", "libsql://", "http://", "https://", "ws://", "wss://"} {
-		if strings.HasPrefix(dsn, prefix) {
-			return nil
-		}
+	if _, ok := ClassifyDSN(dsn); !ok {
+		return fmt.Errorf("config: db.dsn %q has an unsupported scheme, want file:, libsql://, http(s)://, or ws(s)://", dsn)
 	}
-	return fmt.Errorf("config: db.dsn %q has an unsupported scheme, want file:, libsql://, http(s)://, or ws(s)://", dsn)
+	return nil
+}
+
+// DSNKind classifies a database DSN for driver selection.
+type DSNKind int
+
+const (
+	// DSNKindUnknown is a DSN with an unsupported scheme.
+	DSNKindUnknown DSNKind = iota
+	// DSNKindFile is a local file: SQLite DSN.
+	DSNKindFile
+	// DSNKindRemote is a libsql://, http://, https://, ws://, or
+	// wss:// remote DSN.
+	DSNKindRemote
+)
+
+// ClassifyDSN reports whether dsn is a local file DSN or a remote
+// DSN. ok is false for an unsupported scheme. The scheme list lives
+// here only; db.Open reuses it instead of enumerating the prefixes
+// again.
+func ClassifyDSN(dsn string) (DSNKind, bool) {
+	switch {
+	case strings.HasPrefix(dsn, "file:"):
+		return DSNKindFile, true
+	case strings.HasPrefix(dsn, "libsql://"),
+		strings.HasPrefix(dsn, "http://"),
+		strings.HasPrefix(dsn, "https://"),
+		strings.HasPrefix(dsn, "ws://"),
+		strings.HasPrefix(dsn, "wss://"):
+		return DSNKindRemote, true
+	default:
+		return DSNKindUnknown, false
+	}
 }
 
 // configFile is the on-disk shape. Pointer fields distinguish an

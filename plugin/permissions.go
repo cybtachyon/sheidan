@@ -75,18 +75,7 @@ func newEnforcer(m Manifest) *Enforcer {
 // must be concrete (no wildcards) and covered by a natsPublish
 // pattern. A refusal is a *DeniedError matching ErrPermissionDenied.
 func (e *Enforcer) CheckPublish(subject string) error {
-	if err := ticks.ValidateSubject(subject); err != nil {
-		return fmt.Errorf("plugin %q: publish subject %q: %w", e.pluginID, subject, err)
-	}
-	if strings.ContainsAny(subject, "*>") {
-		return fmt.Errorf("plugin %q: publish subject %q must be concrete, without wildcards", e.pluginID, subject)
-	}
-	for _, pattern := range e.publish {
-		if patternCovers(pattern, subject) {
-			return nil
-		}
-	}
-	return &DeniedError{Plugin: e.pluginID, Action: ActionPublish, Subject: subject}
+	return e.check(ActionPublish, subject, e.publish)
 }
 
 // CheckSubscribe reports whether subject may be subscribed to.
@@ -95,15 +84,25 @@ func (e *Enforcer) CheckPublish(subject string) error {
 // "telemetry.>" does not satisfy an allowlist of
 // "telemetry.smartctl.>".
 func (e *Enforcer) CheckSubscribe(subject string) error {
+	return e.check(ActionSubscribe, subject, e.subscribe)
+}
+
+// check validates subject as a NATS pattern and reports whether any
+// allowlist pattern covers it. Publish subjects must additionally be
+// concrete, without wildcards.
+func (e *Enforcer) check(action Action, subject string, patterns []string) error {
 	if err := ticks.ValidateSubject(subject); err != nil {
-		return fmt.Errorf("plugin %q: subscribe subject %q: %w", e.pluginID, subject, err)
+		return fmt.Errorf("plugin %q: %s subject %q: %w", e.pluginID, action, subject, err)
 	}
-	for _, pattern := range e.subscribe {
+	if action == ActionPublish && strings.ContainsAny(subject, "*>") {
+		return fmt.Errorf("plugin %q: publish subject %q must be concrete, without wildcards", e.pluginID, subject)
+	}
+	for _, pattern := range patterns {
 		if patternCovers(pattern, subject) {
 			return nil
 		}
 	}
-	return &DeniedError{Plugin: e.pluginID, Action: ActionSubscribe, Subject: subject}
+	return &DeniedError{Plugin: e.pluginID, Action: action, Subject: subject}
 }
 
 // AllowPublish reports whether CheckPublish would succeed.

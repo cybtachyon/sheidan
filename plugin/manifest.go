@@ -12,29 +12,29 @@
 package plugin
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/cybtachyon/sheidan/internal/strictyaml"
+	"github.com/cybtachyon/sheidan/sdk"
 	"github.com/cybtachyon/sheidan/ticks"
-	"gopkg.in/yaml.v3"
 )
 
 // ManifestFileName is the file every plugin directory must contain.
 const ManifestFileName = "sheidan.plugin.yaml"
 
 // DefaultExecTimeoutMs is the per-invocation Sobek interrupt
-// threshold when a manifest does not set permissions.execTimeoutMs,
-// matching the default in docs/architecture.md and sdk.DefaultTimeout.
-const DefaultExecTimeoutMs = 50
+// threshold in milliseconds when a manifest does not set
+// permissions.execTimeoutMs. It is derived from sdk.DefaultTimeout,
+// the single source for the 50ms default in docs/architecture.md.
+const DefaultExecTimeoutMs = int(sdk.DefaultTimeout / time.Millisecond)
 
 // DefaultExecTimeout is DefaultExecTimeoutMs as a duration.
-const DefaultExecTimeout = DefaultExecTimeoutMs * time.Millisecond
+const DefaultExecTimeout = sdk.DefaultTimeout
 
 // Manifest is the validated contents of one sheidan.plugin.yaml.
 type Manifest struct {
@@ -114,19 +114,9 @@ func (m Manifest) TimeoutForSystem(name string) (time.Duration, bool) {
 // Parse decodes and validates sheidan.plugin.yaml contents. Unknown
 // fields are rejected so a misspelled key fails loudly.
 func Parse(data []byte) (*Manifest, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
 	var m Manifest
-	if err := dec.Decode(&m); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("plugin: decode yaml: %w", err)
-	}
-	// A second document would be silently dropped by Decode; reject it.
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return nil, errors.New("plugin: multiple YAML documents are not supported")
-		}
-		return nil, fmt.Errorf("plugin: decode yaml: %w", err)
+	if err := strictyaml.Decode(data, &m, "plugin"); err != nil {
+		return nil, err
 	}
 	if err := m.Validate(); err != nil {
 		return nil, err

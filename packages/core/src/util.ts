@@ -3,7 +3,8 @@
 // interest package (no dots, wildcards, whitespace, or control
 // characters) so a subject built here is one the host accepts.
 
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+/** CONTROL matches C0/C1 control characters, shared by subject-token and EntityID segment validation. */
+export const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** validateSubjectToken throws unless token is a single NATS subject token. */
 export function validateSubjectToken(what: string, token: unknown): asserts token is string {

@@ -87,17 +87,11 @@ func (s *Store) Types() []string { return s.registry.Types() }
 // A write touching at least one persistable field appends a dirty
 // record holding a snapshot of the stored payload.
 func (s *Store) Create(id entity.EntityID, typ string, payload map[string]any) error {
-	if err := entityIDErr(id); err != nil {
+	d, err := s.writeDescriptor(id, typ, payload)
+	if err != nil {
 		return err
 	}
-	d, ok := s.registry.Lookup(typ)
-	if !ok {
-		return fmt.Errorf("%w: %q", ErrUnknownType, typ)
-	}
-	if err := validatePayload(d, payload); err != nil {
-		return err
-	}
-	snapshot, err := clonePayload(payload)
+	snapshot, dirtyPayload, err := prepareWrite(d, payload)
 	if err != nil {
 		return err
 	}
@@ -112,14 +106,8 @@ func (s *Store) Create(id entity.EntityID, typ string, payload map[string]any) e
 		return fmt.Errorf("%w: %s %s", ErrExists, id, typ)
 	}
 	byType[typ] = Instance{Entity: id, Type: typ, SchemaVersion: d.SchemaVersion, Payload: snapshot}
-	if touchesPersistable(d, payload) {
-		dirtyPayload, err := clonePayload(snapshot)
-		if err != nil {
-			return err
-		}
-		s.dirty = append(s.dirty, DirtyRecord{
-			Entity: id, Type: typ, SchemaVersion: d.SchemaVersion, Payload: dirtyPayload,
-		})
+	if dirtyPayload != nil {
+		s.dirty = append(s.dirty, dirtyRecord(id, typ, d.SchemaVersion, dirtyPayload))
 	}
 	return nil
 }
@@ -131,7 +119,7 @@ func (s *Store) Get(id entity.EntityID, typ string) (Instance, error) {
 		return Instance{}, err
 	}
 	if _, ok := s.registry.Lookup(typ); !ok {
-		return Instance{}, fmt.Errorf("%w: %q", ErrUnknownType, typ)
+		return Instance{}, unknownTypeErr(typ)
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -141,7 +129,7 @@ func (s *Store) Get(id entity.EntityID, typ string) (Instance, error) {
 			return inst, nil
 		}
 	}
-	return Instance{}, fmt.Errorf("%w: %s %s", ErrNotFound, id, typ)
+	return Instance{}, notFoundErr(id, typ)
 }
 
 // Update merges payload into the existing component instance: only
@@ -149,14 +137,8 @@ func (s *Store) Get(id entity.EntityID, typ string) (Instance, error) {
 // persistable field appends a dirty record holding a snapshot of
 // the merged payload.
 func (s *Store) Update(id entity.EntityID, typ string, payload map[string]any) error {
-	if err := entityIDErr(id); err != nil {
-		return err
-	}
-	d, ok := s.registry.Lookup(typ)
-	if !ok {
-		return fmt.Errorf("%w: %q", ErrUnknownType, typ)
-	}
-	if err := validatePayload(d, payload); err != nil {
+	d, err := s.writeDescriptor(id, typ, payload)
+	if err != nil {
 		return err
 	}
 	snapshot, err := clonePayload(payload)
@@ -167,27 +149,30 @@ func (s *Store) Update(id entity.EntityID, typ string, payload map[string]any) e
 	defer s.mu.Unlock()
 	byType, ok := s.instances[id]
 	if !ok {
-		return fmt.Errorf("%w: %s %s", ErrNotFound, id, typ)
+		return notFoundErr(id, typ)
 	}
 	inst, ok := byType[typ]
 	if !ok {
-		return fmt.Errorf("%w: %s %s", ErrNotFound, id, typ)
+		return notFoundErr(id, typ)
 	}
 	merged := cloneStored(inst.Payload)
 	for key, value := range snapshot {
 		merged[key] = value
 	}
-	inst.Payload = merged
-	inst.SchemaVersion = d.SchemaVersion
-	byType[typ] = inst
+	// Clone the dirty snapshot before mutating the store, so a
+	// clone failure cannot leave a written instance behind.
+	var dirtyPayload map[string]any
 	if touchesPersistable(d, payload) {
-		dirtyPayload, err := clonePayload(merged)
+		dirtyPayload, err = clonePayload(merged)
 		if err != nil {
 			return err
 		}
-		s.dirty = append(s.dirty, DirtyRecord{
-			Entity: id, Type: typ, SchemaVersion: d.SchemaVersion, Payload: dirtyPayload,
-		})
+	}
+	inst.Payload = merged
+	inst.SchemaVersion = d.SchemaVersion
+	byType[typ] = inst
+	if dirtyPayload != nil {
+		s.dirty = append(s.dirty, dirtyRecord(id, typ, d.SchemaVersion, dirtyPayload))
 	}
 	return nil
 }
@@ -202,16 +187,16 @@ func (s *Store) Delete(id entity.EntityID, typ string) error {
 	}
 	d, ok := s.registry.Lookup(typ)
 	if !ok {
-		return fmt.Errorf("%w: %q", ErrUnknownType, typ)
+		return unknownTypeErr(typ)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	byType, ok := s.instances[id]
 	if !ok {
-		return fmt.Errorf("%w: %s %s", ErrNotFound, id, typ)
+		return notFoundErr(id, typ)
 	}
 	if _, ok := byType[typ]; !ok {
-		return fmt.Errorf("%w: %s %s", ErrNotFound, id, typ)
+		return notFoundErr(id, typ)
 	}
 	delete(byType, typ)
 	if len(byType) == 0 {
@@ -296,6 +281,52 @@ func entityIDErr(id entity.EntityID) error {
 		return fmt.Errorf("ecs: invalid EntityID %q", string(id))
 	}
 	return nil
+}
+
+func unknownTypeErr(typ string) error {
+	return fmt.Errorf("%w: %q", ErrUnknownType, typ)
+}
+
+func notFoundErr(id entity.EntityID, typ string) error {
+	return fmt.Errorf("%w: %s %s", ErrNotFound, id, typ)
+}
+
+// writeDescriptor validates id and looks up the registered
+// descriptor for typ, shared by Create and Update before their
+// differing existence checks.
+func (s *Store) writeDescriptor(id entity.EntityID, typ string, payload map[string]any) (Descriptor, error) {
+	if err := entityIDErr(id); err != nil {
+		return Descriptor{}, err
+	}
+	d, ok := s.registry.Lookup(typ)
+	if !ok {
+		return Descriptor{}, unknownTypeErr(typ)
+	}
+	if err := validatePayload(d, payload); err != nil {
+		return Descriptor{}, err
+	}
+	return d, nil
+}
+
+// prepareWrite clones payload through JSON for storage and, when
+// the write touches a persistable field, returns a second clone for
+// the dirty record. Both clones happen before any store mutation,
+// so a non-serializable payload leaves the store untouched.
+// dirtyPayload is nil when the write touches no persistable field.
+func prepareWrite(d Descriptor, payload map[string]any) (snapshot, dirtyPayload map[string]any, err error) {
+	if snapshot, err = clonePayload(payload); err != nil {
+		return nil, nil, err
+	}
+	if touchesPersistable(d, payload) {
+		if dirtyPayload, err = clonePayload(snapshot); err != nil {
+			return nil, nil, err
+		}
+	}
+	return snapshot, dirtyPayload, nil
+}
+
+func dirtyRecord(id entity.EntityID, typ string, schemaVersion int, payload map[string]any) DirtyRecord {
+	return DirtyRecord{Entity: id, Type: typ, SchemaVersion: schemaVersion, Payload: payload}
 }
 
 func validatePayload(d Descriptor, payload map[string]any) error {

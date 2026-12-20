@@ -143,16 +143,7 @@ func (r *Repository) Get(id entity.EntityID, typ string, expectedSchemaVersion i
 			Entity: id, Type: typ, Stored: row.SchemaVersion, Expected: expectedSchemaVersion,
 		}
 	}
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
-		return ecs.Instance{}, fmt.Errorf("db: decode payload %s %s: %w", id, typ, err)
-	}
-	return ecs.Instance{
-		Entity:        id,
-		Type:          typ,
-		SchemaVersion: row.SchemaVersion,
-		Payload:       payload,
-	}, nil
+	return instanceFromRow(row)
 }
 
 // ListByType returns all stored instances of typ, sorted by
@@ -165,18 +156,28 @@ func (r *Repository) ListByType(typ string) ([]ecs.Instance, error) {
 	}
 	out := make([]ecs.Instance, 0, len(rows))
 	for _, row := range rows {
-		var payload map[string]any
-		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
-			return nil, fmt.Errorf("db: decode payload %s %s: %w", row.EntityID, row.ComponentType, err)
+		inst, err := instanceFromRow(row)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, ecs.Instance{
-			Entity:        row.EntityID,
-			Type:          row.ComponentType,
-			SchemaVersion: row.SchemaVersion,
-			Payload:       payload,
-		})
+		out = append(out, inst)
 	}
 	return out, nil
+}
+
+// instanceFromRow decodes a stored row's JSON payload into an
+// ecs.Instance.
+func instanceFromRow(row ComponentRow) (ecs.Instance, error) {
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+		return ecs.Instance{}, fmt.Errorf("db: decode payload %s %s: %w", row.EntityID, row.ComponentType, err)
+	}
+	return ecs.Instance{
+		Entity:        row.EntityID,
+		Type:          row.ComponentType,
+		SchemaVersion: row.SchemaVersion,
+		Payload:       payload,
+	}, nil
 }
 
 // Delete drops the stored row for id and typ. Deleting a row that

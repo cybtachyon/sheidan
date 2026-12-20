@@ -222,36 +222,37 @@ func (s *Scheduler) Register(p Policy, handler Handler) error {
 	case ModeOnDemand:
 		return nil
 	case ModeOnStream:
-		sub, err := s.bus.Subscribe(p.Subject, func(subject, _ string, payload []byte) error {
+		return s.subscribe(e, func(subject, _ string, payload []byte) error {
 			e.invoke(subject, payload)
 			return nil
 		})
-		if err != nil {
-			s.remove(p.Name)
-			return err
-		}
-		if !e.bind(sub) {
-			_ = sub.Unsubscribe()
-			s.remove(p.Name)
-			return fmt.Errorf("ticks: system %q unregistered during registration", p.Name)
-		}
 	case ModeThrottled:
 		e.pending = make([]pendingMessage, 0, p.MaxHz)
 		e.stopCh = make(chan struct{})
-		sub, err := s.bus.Subscribe(p.Subject, func(subject, _ string, payload []byte) error {
+		if err := s.subscribe(e, func(subject, _ string, payload []byte) error {
 			e.push(subject, payload)
 			return nil
-		})
-		if err != nil {
-			s.remove(p.Name)
+		}); err != nil {
 			return err
 		}
-		if !e.bind(sub) {
-			_ = sub.Unsubscribe()
-			s.remove(p.Name)
-			return fmt.Errorf("ticks: system %q unregistered during registration", p.Name)
-		}
 		go e.run(time.Second / time.Duration(p.MaxHz))
+	}
+	return nil
+}
+
+// subscribe binds handler for e.policy.Subject and records the
+// subscription on e. A subscribe or bind failure rolls the
+// registration back so a failed Register leaves no entry behind.
+func (s *Scheduler) subscribe(e *entry, handler bus.Handler) error {
+	sub, err := s.bus.Subscribe(e.policy.Subject, handler)
+	if err != nil {
+		s.remove(e.policy.Name)
+		return err
+	}
+	if !e.bind(sub) {
+		_ = sub.Unsubscribe()
+		s.remove(e.policy.Name)
+		return fmt.Errorf("ticks: system %q unregistered during registration", e.policy.Name)
 	}
 	return nil
 }
@@ -349,13 +350,11 @@ func (s *Scheduler) remove(name string) {
 	s.mu.Unlock()
 }
 
-// invoke records counters around a handler call, used by streamed
-// triggers where the bus callback must not return handler errors.
+// invoke records counters around a handler call, discarding the
+// handler error: streamed triggers are bus callbacks that must not
+// report handler errors back as delivery failures.
 func (e *entry) invoke(subject string, payload []byte) {
-	e.invocations.Add(1)
-	if err := e.handler(subject, payload); err != nil {
-		e.handlerErrors.Add(1)
-	}
+	_ = e.call(subject, payload)
 }
 
 // call records counters and returns the handler error, for the

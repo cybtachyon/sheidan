@@ -3,7 +3,7 @@
 // region. Pinia state in @sheidan/core is keyed by these strings,
 // e.g. urn:dc:iad1:rack-04:srv-12.
 
-import { isPlainObject } from './util.js';
+import { CONTROL, isPlainObject } from './util.js';
 
 /** ENTITY_ID_PREFIX is the fixed head of every canonical EntityID. */
 export const ENTITY_ID_PREFIX = 'urn:dc:';
@@ -17,8 +17,6 @@ export type EntityID = string & { readonly __sheidanEntityId: unique symbol };
 
 /** EntityId is an alias for EntityID. */
 export type EntityId = EntityID;
-
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 function validateSegment(segment: string): void {
   if (segment === '') throw new Error('empty segment');

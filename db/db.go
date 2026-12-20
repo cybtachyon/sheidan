@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cybtachyon/sheidan/config"
 	sqlite "codeberg.org/morelj/gorm-sqlite-libsql"
 	// Registers "sqlite3", the driver the libsql client delegates
 	// file: DSNs to.
@@ -30,15 +31,6 @@ import (
 	"github.com/tursodatabase/libsql-client-go/libsql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-)
-
-// dsnKind classifies a DSN for driver selection.
-type dsnKind int
-
-const (
-	dsnKindUnknown dsnKind = iota
-	dsnKindFile
-	dsnKindRemote
 )
 
 // Option configures Open.
@@ -83,11 +75,11 @@ func Open(dsn string, opts ...Option) (*gorm.DB, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, errors.New("db: DSN must not be empty")
 	}
-	kind, err := classifyDSN(dsn)
-	if err != nil {
-		return nil, err
+	kind, ok := config.ClassifyDSN(dsn)
+	if !ok {
+		return nil, fmt.Errorf("db: DSN %q has an unsupported scheme, want file:, libsql://, http(s)://, or ws(s)://", dsn)
 	}
-	if kind == dsnKindFile {
+	if kind == config.DSNKindFile {
 		if err := prepareFileDir(dsn); err != nil {
 			return nil, err
 		}
@@ -105,7 +97,7 @@ func Open(dsn string, opts ...Option) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("db: open %q: %w", dsn, err)
 	}
-	if kind == dsnKindFile {
+	if kind == config.DSNKindFile {
 		// A single connection keeps the local SQLite file free of
 		// writer locks between the flush writer and readers.
 		if sqlDB, err := gdb.DB(); err == nil {
@@ -132,29 +124,12 @@ func Close(gdb *gorm.DB) error {
 	return sqlDB.Close()
 }
 
-// classifyDSN reports whether dsn is a local file DSN or a remote
-// DSN, rejecting schemes Open does not serve.
-func classifyDSN(dsn string) (dsnKind, error) {
-	switch {
-	case strings.HasPrefix(dsn, "file:"):
-		return dsnKindFile, nil
-	case strings.HasPrefix(dsn, "libsql://"),
-		strings.HasPrefix(dsn, "http://"),
-		strings.HasPrefix(dsn, "https://"),
-		strings.HasPrefix(dsn, "ws://"),
-		strings.HasPrefix(dsn, "wss://"):
-		return dsnKindRemote, nil
-	default:
-		return dsnKindUnknown, fmt.Errorf("db: DSN %q has an unsupported scheme, want file:, libsql://, http(s)://, or ws(s)://", dsn)
-	}
-}
-
 // dialectorFor selects the GORM dialector for a DSN. A remote DSN
 // with an auth token uses a libsql connector, because the libsql
 // driver rejects auth tokens in the DSN. A file: DSN ignores the
 // auth token entirely.
-func dialectorFor(dsn string, kind dsnKind, cfg openConfig) (gorm.Dialector, error) {
-	if kind == dsnKindRemote && cfg.authToken != "" {
+func dialectorFor(dsn string, kind config.DSNKind, cfg openConfig) (gorm.Dialector, error) {
+	if kind == config.DSNKindRemote && cfg.authToken != "" {
 		connector, err := libsql.NewConnector(dsn, libsql.WithAuthToken(cfg.authToken))
 		if err != nil {
 			return nil, fmt.Errorf("db: libsql connector for %q: %w", dsn, err)
