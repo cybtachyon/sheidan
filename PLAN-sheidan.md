@@ -106,7 +106,7 @@
 
  - [x] [TASK-010-vue-ssr-hydration](./docs/PLAN-sheidan-TASK-010-vue-ssr-hydration.md)
  - [x] [TASK-011-gin-host-rpc](./docs/PLAN-sheidan-TASK-011-gin-host-rpc.md)
- - [ ] [TASK-012-cli-new-build-run](./docs/PLAN-sheidan-TASK-012-cli-new-build-run.md)
+ - [x] [TASK-012-cli-new-build-run](./docs/PLAN-sheidan-TASK-012-cli-new-build-run.md)
 
 ### Phase 4 - Notes example and docs
 
