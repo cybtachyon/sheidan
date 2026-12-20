@@ -86,6 +86,14 @@ func (p Policy) Validate() error {
 	return nil
 }
 
+// ValidateSubject checks a NATS subject pattern: non-empty dot
+// tokens, with * and > only as whole tokens, and > only as the last
+// token. This mirrors the server's subject grammar closely enough
+// for manifest validation; the server remains authoritative. The
+// plugin package reuses it for permission patterns so manifest
+// subjects are checked by one grammar.
+func ValidateSubject(subject string) error { return validateSubject(subject) }
+
 // validateSubject checks a NATS subject pattern: non-empty dot
 // tokens, with * and > only as whole tokens, and > only as the last
 // token. This mirrors the server's subject grammar closely enough

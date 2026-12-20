@@ -97,7 +97,7 @@
 
  - [x] [TASK-004-bus-ticks](./docs/PLAN-sheidan-TASK-004-bus-ticks.md)
  - [x] [TASK-005-persistence-dirty-flush](./docs/PLAN-sheidan-TASK-005-persistence-dirty-flush.md)
- - [ ] [TASK-006-plugin-registry-codegen](./docs/PLAN-sheidan-TASK-006-plugin-registry-codegen.md)
+ - [x] [TASK-006-plugin-registry-codegen](./docs/PLAN-sheidan-TASK-006-plugin-registry-codegen.md)
  - [ ] [TASK-007-ast-splitting](./docs/PLAN-sheidan-TASK-007-ast-splitting.md)
  - [ ] [TASK-008-sheidan-core-ts](./docs/PLAN-sheidan-TASK-008-sheidan-core-ts.md)
  - [ ] [TASK-009-refactor-runtime](./docs/PLAN-sheidan-TASK-009-refactor-runtime.md)
