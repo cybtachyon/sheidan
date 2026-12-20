@@ -1,0 +1,19 @@
+# Sheidan host configuration for the notes example. Monolith mode
+# runs with no external services: an embedded NATS server and a
+# local SQLite file. Run with `go run .` from this directory (or
+# `go run ./examples/notes` from the repository root).
+mode: monolith
+address: 127.0.0.1
+port: 8080
+
+roles:
+  gateway: true
+  ecs_worker: true
+  persister: true
+
+db:
+  # file: DSNs are local SQLite; SHEIDAN_DB overrides this value.
+  # Relative file: DSNs resolve against this file's directory.
+  dsn: file:./data/sheidan.db
+
+debug: false

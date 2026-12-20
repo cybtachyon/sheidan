@@ -11,14 +11,14 @@ import (
 	"text/template"
 )
 
-// The embedded template below is a minimal placeholder, written
-// before examples/notes (TASK-013/014) existed: a Go module, a
-// monolith sheidan.yaml, and a main that boots sheidan.New, plus
-// one valid TS plugin. TASK-014 must regenerate/refresh this
-// template from the finished examples/notes example. Until then
-// the scaffolded README carries the same handoff note, so a
-// project generated here is honestly described as a bootable
-// skeleton, not the notes app.
+// The embedded template is a minimal starter modeled on the
+// finished examples/notes host (TASK-014): a Go module, a monolith
+// sheidan.yaml, and a main that loads the config and boots
+// sheidan.New under a signal-aware context, plus one valid TS
+// plugin. It is deliberately smaller than the notes example — no
+// ECS store, Sobek system pools, or SSR views — because a scaffold
+// should stay buildable with just `go mod tidy` and `go build`;
+// examples/notes shows the full shape to grow into.
 
 // projectNamePattern restricts project names to a single path
 // element that is also usable as a plugin id and a module path
@@ -209,9 +209,9 @@ db:
 debug: false
 `
 
-const mainGoTemplate = `// Command {{.Name}} is the Sheidan host for this project: it loads
-// sheidan.yaml, builds the host with sheidan.New, and serves until
-// interrupted.
+const mainGoTemplate = `// Command {{.Name}} is the Sheidan host for this project, following
+// the examples/notes host shape: it loads sheidan.yaml, builds the
+// host with sheidan.New, and serves until interrupted.
 package main
 
 import (
@@ -290,15 +290,11 @@ export class Hello {
 
 const readmeTemplate = `# {{.Name}}
 
-A Sheidan project scaffolded with ` + "`sheidan new {{.Name}}`" + `.
-
-> **Template status (TASK-012 placeholder).** This scaffold is a
-> minimal template written before ` + "`examples/notes`" + ` (TASK-013/014)
-> existed: a Go module, a monolith ` + "`sheidan.yaml`" + `, a main that
-> boots ` + "`sheidan.New`" + `, and one starter plugin. TASK-014 must
-> regenerate/refresh this template from the finished
-> ` + "`examples/notes`" + ` example. Until then, treat this as a bootable
-> skeleton, not the notes app.
+A Sheidan project scaffolded with ` + "`sheidan new {{.Name}}`" + `: a Go
+module, a monolith ` + "`sheidan.yaml`" + `, a main that boots
+` + "`sheidan.New`" + `, and one starter plugin. The template follows the
+host shape of ` + "`examples/notes`" + `; for a full working app with an
+ECS store, Sobek-executed systems, and SSR views, see that example.
 
 ## Run
 

@@ -1,4 +1,7 @@
-package notes_test
+// Package main_test holds the notes plugin tests. The package is
+// main_test (not notes_test) because TASK-014 added main.go to this
+// directory; external test packages must be named <package>_test.
+package main_test
 
 import (
 	"context"

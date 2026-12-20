@@ -141,8 +141,12 @@ func TestNewScaffoldsParseableTree(t *testing.T) {
 	if len(loaded) != 1 || loaded[0].Manifest.ID != "myapp" || len(loaded[0].Manifest.Systems) != 1 {
 		t.Errorf("scaffolded plugin = %+v, want one myapp plugin with one system", loaded)
 	}
-	if readme := readFile(t, filepath.Join("myapp", "README.md")); !strings.Contains(readme, "TASK-014") {
-		t.Errorf("scaffolded README does not record the TASK-014 template handoff")
+	readme := readFile(t, filepath.Join("myapp", "README.md"))
+	if strings.Contains(readme, "TASK-012") || strings.Contains(readme, "TASK-014") || strings.Contains(readme, "placeholder") {
+		t.Errorf("scaffolded README still carries a template placeholder/handoff notice:\n%s", readme)
+	}
+	if !strings.Contains(readme, "examples/notes") {
+		t.Errorf("scaffolded README does not point at examples/notes as the full reference:\n%s", readme)
 	}
 }
 
