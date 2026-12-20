@@ -3,9 +3,8 @@
 - Go 1.27.5 module `github.com/cybtachyon/sheidan`. The host is
   pure Go (Gin, Sobek, NATS, GORM); plugins are TypeScript/Vue.
   The architecture is in [docs/architecture.md](docs/architecture.md)
-  (original spec plus an implementation-status addendum), the plugin
-  contract in [docs/plugins.md](docs/plugins.md), and the work plan
-  in [PLAN-sheidan.md](PLAN-sheidan.md).
+  (original spec plus an implementation-status addendum) and the plugin
+  contract in [docs/plugins.md](docs/plugins.md).
 - Layout: `config/` loads and validates `sheidan.yaml` (env overrides
   `SHEIDAN_MODE`, `SHEIDAN_ADDRESS`, `SHEIDAN_PORT`,
   `SHEIDAN_NATS_URL`, `SHEIDAN_DB`, `SHEIDAN_DEBUG`); `entity/`
