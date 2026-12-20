@@ -6,9 +6,10 @@
 //   await esbuild.build({ entryPoints: [...], plugins: [sheidanSplitPlugin({ target: 'client', pluginId: 'notes' })] });
 //
 // .ts/.tsx files are transformed in place via onLoad. A .vue file
-// contributes only its transformed <script> block (loader ts/tsx):
-// template/style compilation belongs to the Vue plugin that lands
-// with TASK-010, which composes downstream of this one. The
+// contributes only its transformed <script> block (loader ts/tsx)
+// when includeVue is set (the default); template/style
+// compilation is owned by vue.mjs (TASK-010), which composes
+// downstream with includeVue: false. The
 // descriptor produced for every loaded file is recorded in a side
 // table keyed by the plugin object (esbuild validates plugin object
 // keys, so extra properties are not allowed) and read back with
@@ -30,7 +31,7 @@ export function getPluginDescriptors(plugin) {
 }
 
 export function sheidanSplitPlugin(options = {}) {
-  const { target, pluginId } = options;
+  const { target, pluginId, includeVue = true } = options;
   if (target !== 'client' && target !== 'server') {
     throw new Error(`sheidanSplitPlugin: target must be "client" or "server", got ${JSON.stringify(target)}`);
   }
@@ -38,7 +39,9 @@ export function sheidanSplitPlugin(options = {}) {
   const plugin = {
     name: `sheidan-split-${target}`,
     setup(build) {
-      build.onLoad({ filter: /\.(ts|tsx|vue)$/ }, async (args) => {
+      // When a sheidanVuePlugin (TASK-010) owns .vue compilation,
+      // the split plugin must not also claim those files.
+      build.onLoad({ filter: includeVue ? /\.(ts|tsx|vue)$/ : /\.(ts|tsx)$/ }, async (args) => {
         let source;
         try {
           source = await readFile(args.path, 'utf8');

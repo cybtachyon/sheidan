@@ -68,6 +68,37 @@ current record: `beginOptimistic` returns a mutation ID that
 require — a rollback with a stale or wrong ID is a no-op, so it
 cannot clobber a newer optimistic state.
 
+## Hydration (TASK-010)
+
+The Go host embeds the SSR payload as
+
+```html
+<script id="__sheidan-state" type="application/json">{...}</script>
+```
+
+The client adopts it with `hydrateView` instead of refetching,
+then registers interest for deltas:
+
+```ts
+import { hydrateView } from '@sheidan/core';
+import FixtureView from './fixture.vue';
+
+const view = hydrateView({
+  component: FixtureView,
+  plugin: 'notes',
+  scope: 'main',
+  transport: natsTransport, // { subscribe(subject, handler) }
+  // document / selector default to the browser globals and '#app'
+});
+view.adopted; // true when an SSR payload was present
+view.unsubscribe();
+```
+
+`readInitialState()` / `hydrateFromDocument(store, document)`
+read the payload (or `window.__sheidanInitialState`) without
+mounting. There is no fetch path: without a payload the store
+starts empty and only subscriptions are registered.
+
 ## Interest subscriptions
 
 ```ts

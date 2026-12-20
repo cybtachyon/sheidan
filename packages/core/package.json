@@ -29,6 +29,10 @@
     "./subscriptions": {
       "types": "./dist/subscriptions.d.ts",
       "default": "./dist/subscriptions.js"
+    },
+    "./hydration": {
+      "types": "./dist/hydration.d.ts",
+      "default": "./dist/hydration.js"
     }
   },
   "files": [

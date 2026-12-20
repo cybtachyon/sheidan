@@ -14,11 +14,15 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test transform.test.mjs plugin.test.mjs",
+    "test": "node --test transform.test.mjs plugin.test.mjs vue.test.mjs vue-ssr.test.mjs",
     "build": "node build.mjs"
   },
   "dependencies": {
+    "@vue/compiler-sfc": "3.5.48",
+    "@vue/server-renderer": "3.5.48",
     "esbuild": "0.25.12",
-    "typescript": "5.9.3"
+    "pinia": "4.1.1",
+    "typescript": "5.9.3",
+    "vue": "3.5.48"
   }
 }

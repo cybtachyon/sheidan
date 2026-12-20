@@ -67,6 +67,17 @@ export {
 } from './subscriptions.js';
 
 export {
+  STATE_SCRIPT_ID,
+  readInitialState,
+  hydrateFromDocument,
+  hydrateView,
+  type HydrationDocument,
+  type HydrationWindow,
+  type HydrateViewOptions,
+  type HydratedView,
+} from './hydration.js';
+
+export {
   useSheidanStore,
   sheidanDeltaHandler,
   type EntityRecord,

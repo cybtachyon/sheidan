@@ -104,7 +104,7 @@
 
 ### Phase 3 - Rendering and host
 
- - [ ] [TASK-010-vue-ssr-hydration](./docs/PLAN-sheidan-TASK-010-vue-ssr-hydration.md)
+ - [x] [TASK-010-vue-ssr-hydration](./docs/PLAN-sheidan-TASK-010-vue-ssr-hydration.md)
  - [ ] [TASK-011-gin-host-rpc](./docs/PLAN-sheidan-TASK-011-gin-host-rpc.md)
  - [ ] [TASK-012-cli-new-build-run](./docs/PLAN-sheidan-TASK-012-cli-new-build-run.md)
 
