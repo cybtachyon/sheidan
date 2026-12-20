@@ -110,7 +110,7 @@
 
 ### Phase 4 - Notes example and docs
 
- - [ ] [TASK-013-notes-plugin](./docs/PLAN-sheidan-TASK-013-notes-plugin.md)
+ - [x] [TASK-013-notes-plugin](./docs/PLAN-sheidan-TASK-013-notes-plugin.md)
  - [ ] [TASK-014-notes-host-example](./docs/PLAN-sheidan-TASK-014-notes-host-example.md)
  - [ ] [TASK-015-refactor-host-example](./docs/PLAN-sheidan-TASK-015-refactor-host-example.md)
  - [ ] [TASK-016-docs-readme](./docs/PLAN-sheidan-TASK-016-docs-readme.md)

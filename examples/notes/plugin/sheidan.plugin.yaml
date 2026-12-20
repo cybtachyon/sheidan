@@ -1,0 +1,48 @@
+# Plugin manifest for the "notes" plugin (TASK-013).
+#
+# Layout decision: this directory is the plugin itself —
+# examples/notes/plugin/ — not examples/notes/plugins/notes/.
+# plugin.Scan accepts either a directory that contains
+# sheidan.plugin.yaml or a parent whose immediate subdirectories
+# do, so `plugin.Scan("examples/notes")` and
+# `plugin.Scan("examples/notes/plugin")` both load this plugin,
+# and TASK-014's host can point at examples/notes directly.
+# `sheidan new` scaffolds plugins/<id>/ under a new project root;
+# that is the per-project layout, distinct from this example's.
+id: notes
+version: 0.1.0
+# Real import path inside this module (not a URL): the codegen in
+# plugin.Generate imports "<goModule>/pkg/accel", which resolves
+# to examples/notes/plugin/pkg/accel for builds inside this
+# repository — the same pkg/accel the plugin layout check looks
+# for inside the plugin directory.
+goModule: github.com/cybtachyon/sheidan/examples/notes/plugin
+permissions:
+  natsPublish:
+    - notes.>
+  natsSubscribe:
+    - notes.>
+    - pinia.sync.notes.>
+  # execTimeoutMs omitted: the plugin-wide default (50ms, from
+  # sdk.DefaultTimeout via plugin.DefaultExecTimeoutMs) applies.
+systems:
+  # CreateNote is the only system with a Go accelerator: deriving
+  # the entity slug from a free-form title is server-authoritative
+  # (it fixes the EntityID and storage key), so it is computed
+  # once, server-side, by NoteSlug in pkg/accel. UpdateNote reuses
+  # the storageKey derived at creation instead of re-deriving it.
+  - name: CreateNote
+    entry: ./src/systems/create.ts
+    goAccel: NoteSlug
+    mode: onDemand
+  - name: UpdateNote
+    entry: ./src/systems/update.ts
+    mode: onDemand
+  - name: DeleteNote
+    entry: ./src/systems/delete.ts
+    mode: onDemand
+  # No onStream system: notes CRUD is request-driven (onDemand).
+  # A stream system would need a producer publishing note events
+  # on a subject, and none exists yet; adding one would be
+  # decoration, not behaviour. Revisit if TASK-014+ gains an
+  # external note-event source.
