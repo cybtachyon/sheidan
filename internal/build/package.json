@@ -1,0 +1,24 @@
+{
+  "name": "@sheidan/build",
+  "version": "0.0.0",
+  "private": true,
+  "description": "esbuild AST splitting for Sheidan components (@sync/@server/@client, labeled blocks).",
+  "type": "module",
+  "main": "./plugin.mjs",
+  "exports": {
+    ".": "./plugin.mjs",
+    "./transform": "./transform.mjs",
+    "./plugin": "./plugin.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test transform.test.mjs plugin.test.mjs",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}
