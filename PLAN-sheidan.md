@@ -91,7 +91,7 @@
 
  - [x] [TASK-001-scaffold-config](./docs/PLAN-sheidan-TASK-001-scaffold-config.md)
  - [x] [TASK-002-ecs-core](./docs/PLAN-sheidan-TASK-002-ecs-core.md)
- - [ ] [TASK-003-sobek-pool-profiler](./docs/PLAN-sheidan-TASK-003-sobek-pool-profiler.md)
+ - [x] [TASK-003-sobek-pool-profiler](./docs/PLAN-sheidan-TASK-003-sobek-pool-profiler.md)
 
 ### Phase 2 - Runtime and sync
 
