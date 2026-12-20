@@ -89,7 +89,7 @@
 
 ### Phase 1 - Foundations
 
- - [ ] [TASK-001-scaffold-config](./docs/PLAN-sheidan-TASK-001-scaffold-config.md)
+ - [x] [TASK-001-scaffold-config](./docs/PLAN-sheidan-TASK-001-scaffold-config.md)
  - [ ] [TASK-002-ecs-core](./docs/PLAN-sheidan-TASK-002-ecs-core.md)
  - [ ] [TASK-003-sobek-pool-profiler](./docs/PLAN-sheidan-TASK-003-sobek-pool-profiler.md)
 

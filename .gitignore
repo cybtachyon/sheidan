@@ -330,3 +330,14 @@ Network Trash Folder
 Temporary Items
 .apdisk
 
+
+### Sheidan: local data and generated frontend bundles
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+**/*.bundle.js
+**/*.bundle.mjs
+pnpm-workspace-state.json

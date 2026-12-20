@@ -1,0 +1,24 @@
+# Sheidan host configuration. Monolith defaults run with no
+# external services: an embedded NATS server and a local SQLite
+# file. Set mode to distributed and nats.url to connect to an
+# external NATS/JetStream cluster instead.
+mode: monolith
+address: 127.0.0.1
+port: 8080
+
+# Distributed only. Must be empty in monolith mode.
+# nats:
+#   url: nats://127.0.0.1:4222
+
+roles:
+  gateway: true
+  ecs_worker: true
+  persister: true
+
+db:
+  # file: DSNs are local SQLite; libsql://, http(s)://, and ws(s)://
+  # are remote Turso/libsql. SHEIDAN_DB overrides this value.
+  dsn: file:./data/sheidan.db
+  # auth_token: "" # remote DSNs only
+
+debug: false
